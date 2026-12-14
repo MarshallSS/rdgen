@@ -1,0 +1,45 @@
+# RustDesk server (hbbs + hbbr) + RDGen client generator, all on one VPS.
+# Usage:  cp .env.example .env  -> fill in values  ->  docker compose up -d
+services:
+  hbbs:
+    image: rustdesk/rustdesk-server:latest
+    container_name: hbbs
+    command: hbbs -r ${RUSTDESK_HOST}:21117 -k _
+    network_mode: host          # needed for P2P hole punching
+    volumes:
+      - ./rustdesk-data:/root   # id_ed25519 / id_ed25519.pub live here
+    depends_on:
+      - hbbr
+    restart: unless-stopped
+
+  hbbr:
+    image: rustdesk/rustdesk-server:latest
+    container_name: hbbr
+    command: hbbr -k _
+    network_mode: host
+    volumes:
+      - ./rustdesk-data:/root
+    restart: unless-stopped
+
+  rdgen:
+    image: bryangerlach/rdgen:latest
+    container_name: rdgen
+    restart: unless-stopped
+    environment:
+      SECRET_KEY: ${RDGEN_SECRET_KEY}
+      GHUSER: ${GHUSER}
+      GHBEARER: ${GHBEARER}
+      GENURL: https://${RDGEN_HOST}
+      ZIP_PASSWORD: ${ZIP_PASSWORD}
+      GHBRANCH: master
+      PROTOCOL: https
+      REPONAME: rdgen
+      SH_SECRET: ""
+    ports:
+      - "127.0.0.1:8000:8000"   # only reachable through the reverse proxy
+    dns:
+      - 8.8.8.8
+    volumes:
+      - ./rdgen-data/exe:/opt/rdgen/exe
+      - ./rdgen-data/png:/opt/rdgen/png
+      - ./rdgen-data/temp_zips:/opt/rdgen/temp_zips
