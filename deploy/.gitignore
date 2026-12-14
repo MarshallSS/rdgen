@@ -1,3 +1,4 @@
 .env
+.htpasswd
 rustdesk-data/
 rdgen-data/
