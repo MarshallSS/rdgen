@@ -1,12 +1,16 @@
-# Synology: RustDesk server (hbbs + hbbr) + RDGen client generator.
+# Synology + Cloudflare Tunnel: RustDesk server (hbbs + hbbr) + RDGen.
 # Folder: /volume1/docker/rustdesk  (this file + .env + nginx.conf + .htpasswd)
 # Start:  Container Manager -> Project -> Create, or `sudo docker compose up -d`
+#
+# Cloudflare Tunnel public hostnames (no router port forwarding needed):
+#   rustdesk.<domain> -> http://<synology-ip>:8089   (RustDesk over WebSocket)
+#   rdgen.<domain>    -> http://<synology-ip>:8088   (RDGen web form, password protected)
 services:
   hbbs:
     image: rustdesk/rustdesk-server:latest
     container_name: hbbs
-    command: hbbs -r ${RUSTDESK_HOST}:21117 -k _
-    network_mode: host          # needed for P2P hole punching
+    command: hbbs -r ${RUSTDESK_HOST} -k _
+    network_mode: host
     volumes:
       - ./rustdesk-data:/root   # id_ed25519 / id_ed25519.pub live here
     depends_on:
@@ -36,24 +40,27 @@ services:
       PROTOCOL: https
       REPONAME: rdgen
       SH_SECRET: ""
+    ports:
+      - "127.0.0.1:8000:8000"   # only via rustdesk-proxy
     dns:
       - 8.8.8.8
     volumes:
       - ./rdgen-data/exe:/opt/rdgen/exe
       - ./rdgen-data/png:/opt/rdgen/png
       - ./rdgen-data/temp_zips:/opt/rdgen/temp_zips
-    # no published ports: reachable only through rdgen-proxy
 
-  # Small nginx in front of RDGen: password on the web form,
-  # GitHub Actions callbacks left open. DSM reverse proxy -> localhost:8088
-  rdgen-proxy:
+  # nginx on the host network:
+  #   :8089 -> /ws/id -> hbbs 21118, /ws/relay -> hbbr 21119
+  #   :8088 -> RDGen (basic auth, GitHub Actions callbacks open)
+  rustdesk-proxy:
     image: nginx:alpine
-    container_name: rdgen-proxy
+    container_name: rustdesk-proxy
     restart: unless-stopped
+    network_mode: host
     depends_on:
       - rdgen
-    ports:
-      - "8088:80"
+      - hbbs
+      - hbbr
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ./.htpasswd:/etc/nginx/.htpasswd:ro
