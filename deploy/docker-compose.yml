@@ -1,5 +1,6 @@
-# RustDesk server (hbbs + hbbr) + RDGen client generator, all on one VPS.
-# Usage:  cp .env.example .env  -> fill in values  ->  docker compose up -d
+# Synology: RustDesk server (hbbs + hbbr) + RDGen client generator.
+# Folder: /volume1/docker/rustdesk  (this file + .env + nginx.conf + .htpasswd)
+# Start:  Container Manager -> Project -> Create, or `sudo docker compose up -d`
 services:
   hbbs:
     image: rustdesk/rustdesk-server:latest
@@ -35,11 +36,24 @@ services:
       PROTOCOL: https
       REPONAME: rdgen
       SH_SECRET: ""
-    ports:
-      - "127.0.0.1:8000:8000"   # only reachable through the reverse proxy
     dns:
       - 8.8.8.8
     volumes:
       - ./rdgen-data/exe:/opt/rdgen/exe
       - ./rdgen-data/png:/opt/rdgen/png
       - ./rdgen-data/temp_zips:/opt/rdgen/temp_zips
+    # no published ports: reachable only through rdgen-proxy
+
+  # Small nginx in front of RDGen: password on the web form,
+  # GitHub Actions callbacks left open. DSM reverse proxy -> localhost:8088
+  rdgen-proxy:
+    image: nginx:alpine
+    container_name: rdgen-proxy
+    restart: unless-stopped
+    depends_on:
+      - rdgen
+    ports:
+      - "8088:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./.htpasswd:/etc/nginx/.htpasswd:ro
