@@ -1,28 +1,22 @@
-# Власний RustDesk + генератор брендованих клієнтів на Synology
+# Власний RustDesk + брендований клієнт: Synology + Cloudflare Tunnel
 
-RustDesk-сервер (hbbs/hbbr) + RDGen на Synology (Container Manager). Лише для власного використання.
+Як у Hospital ERP: усе працює на Synology, назовні виходить через Cloudflare Tunnel.
+Прокидати порти на роутері не потрібно.
 
-## 0. Доступ з інтернету
+Схема:
 
-Synology стоїть за роутером, тому:
+```
+клієнт RustDesk ──wss──► rustdesk.dserver.kyiv.ua ─┐
+браузер/GitHub ──https─► rdgen.dserver.kyiv.ua ────┤ Cloudflare Tunnel
+                                                    ▼
+                    Synology: rustdesk-proxy (nginx)
+                      :8089  /ws/id → hbbs:21118, /ws/relay → hbbr:21119
+                      :8088  → rdgen:8000 (пароль на форму)
+```
 
-1. **Публічна адреса.** Перевірте, що у провайдера біла IP (не CGNAT): IP у веб-інтерфейсі роутера
-   має збігатися з https://ifconfig.me. Якщо IP динамічна — DDNS
-   (Панель керування → Зовнішній доступ → DDNS, напр. `xxx.synology.me`).
-2. **DNS.** Два записи на домашню IP (A) або на DDNS-ім'я (CNAME):
-   - `rustdesk.dserver.kyiv.ua`
-   - `rdgen.dserver.kyiv.ua`
-3. **Прокидання портів на роутері → IP Synology:**
-
-   | Порт | Протокол | Для чого |
-   |---|---|---|
-   | 21115–21119 | TCP | RustDesk |
-   | 21116 | UDP | RustDesk |
-   | 443 | TCP | RDGen (HTTPS) |
-   | 80 | TCP | лише для отримання сертифіката Let's Encrypt |
-
-4. Якщо на Synology увімкнений фаєрвол (Панель керування → Безпека → Брандмауер) —
-   дозволити ті самі порти.
+Тунель пропускає лише HTTP/WebSocket, тому клієнт збирається з опцією
+`allow-websocket=Y` і ходить на сервер через 443. Прямих P2P-з'єднань не буде —
+весь трафік іде через relay, тож картинка може бути трохи повільнішою, ніж у звичайного RustDesk.
 
 ## 1. GitHub (один раз)
 
@@ -38,7 +32,7 @@ Synology стоїть за роутером, тому:
 
 ## 2. Файли на Synology
 
-Увімкнути SSH (Панель керування → Термінал і SNMP), зайти по SSH і виконати:
+По SSH:
 
 ```bash
 sudo mkdir -p /volume1/docker/rustdesk && cd /volume1/docker/rustdesk
@@ -49,9 +43,6 @@ sudo curl -fsSL  $BASE/.env.example -o .env
 sudo vi .env        # заповнити GHBEARER, RDGEN_SECRET_KEY, ZIP_PASSWORD
 ```
 
-(Або те саме через File Station: створити папку `docker/rustdesk`, завантажити туди
-три файли з GitHub і перейменувати `.env.example` → `.env`.)
-
 Пароль на вебформу RDGen (замініть `ВАШ_ПАРОЛЬ`):
 
 ```bash
@@ -60,12 +51,8 @@ sudo docker run --rm httpd:alpine htpasswd -nbB admin 'ВАШ_ПАРОЛЬ' | su
 
 ## 3. Запуск
 
-**Container Manager → Проєкт → Створити**:
-- Назва: `rustdesk`
-- Шлях: `/docker/rustdesk`
-- Джерело: «Використати наявний docker-compose.yml»
-- Далі → Готово.
-
+**Container Manager → Проєкт → Створити**: назва `rustdesk`, шлях `/docker/rustdesk`,
+«Використати наявний docker-compose.yml» → Готово.
 (Або по SSH: `sudo docker compose up -d`.)
 
 Ключ сервера (знадобиться для клієнта):
@@ -74,31 +61,38 @@ sudo docker run --rm httpd:alpine htpasswd -nbB admin 'ВАШ_ПАРОЛЬ' | su
 sudo cat /volume1/docker/rustdesk/rustdesk-data/id_ed25519.pub
 ```
 
-## 4. HTTPS для RDGen
+## 4. Cloudflare Tunnel
 
-1. **Сертифікат:** Панель керування → Безпека → Сертифікат → Додати →
-   Let's Encrypt → домен `rdgen.dserver.kyiv.ua`.
-2. **Зворотний проксі:** Панель керування → Портал входу → Додатково →
-   Зворотний проксі → Створити:
-   - Джерело: HTTPS, `rdgen.dserver.kyiv.ua`, порт 443
-   - Призначення: HTTP, `localhost`, порт **8088**
-3. Сертифікат → Налаштування → для `rdgen.dserver.kyiv.ua` вибрати щойно створений сертифікат.
+Cloudflare Zero Trust → Networks → Tunnels. Можна додати в тунель, який уже
+працює на Synology, або створити новий `rustdesk`. **Public Hostname → Add**:
+
+| Subdomain | Domain | Type | URL |
+|---|---|---|---|
+| `rustdesk` | `dserver.kyiv.ua` | HTTP | `<IP Synology>:8089` |
+| `rdgen` | `dserver.kyiv.ua` | HTTP | `<IP Synology>:8088` |
+
+`<IP Synology>` — локальна адреса NAS (та сама, що для ERP, напр. `10.100.116.99`).
+Якщо cloudflared на Synology запущений з `network_mode: host`, можна писати `localhost`.
+
+Важливо: на `rustdesk.dserver.kyiv.ua` **не** вмикати Cloudflare Access —
+він ламає WebSocket-з'єднання клієнтів.
 
 ## 5. Генерація клієнта
 
 Відкрити https://rdgen.dserver.kyiv.ua (логін `admin` + ваш пароль) і заповнити:
 
 - **Name / Logo / Icon** — назва програми, логотип і іконка (PNG)
-- **Host** — `rustdesk.dserver.kyiv.ua`
+- **Host** — `rustdesk.dserver.kyiv.ua` (без порту)
 - **Key** — вміст `id_ed25519.pub`
+- **Custom / Override settings** — додати `allow-websocket=Y`
 - платформи: Windows, Android, Linux…
 
 Збірка ~30–45 хв, хід видно на сторінці та в GitHub → Actions.
 
 ## Примітки
 
-- Якщо Synology на ARM-процесорі і контейнер rdgen не стартує (помилка `exec format error`) —
+- Якщо контейнер rdgen не стартує з помилкою `exec format error` (Synology на ARM) —
   напишіть, переведемо на локальну збірку образу.
-- Оновлення RDGen: на GitHub у форку **Sync fork**; у Container Manager → Проєкт → rustdesk →
-  Дія → Зібрати/Оновити (або `sudo docker compose pull && sudo docker compose up -d`).
+- Оновлення RDGen: на GitHub у форку **Sync fork**; потім
+  `sudo docker compose pull && sudo docker compose up -d`.
 - Нова версія клієнта — просто згенерувати ще раз.
